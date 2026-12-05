@@ -1,0 +1,51 @@
+[package]
+name = "aggregate-cidr"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Combine IP address blocks (CIDR, ranges, wildcards, netmasks) into the smallest set of CIDR prefixes."
+repository = "https://github.com/MarjovanLier/aggregate-cidr-rs"
+readme = "README.md"
+keywords = ["cidr", "ip", "network", "firewall", "aggregate"]
+categories = ["network-programming", "command-line-utilities"]
+
+# No dependencies: std::net does all the address work.
+[dependencies]
+
+# Same lint set as stringmanipulation-rs. The library code may not panic: no unwrap, expect,
+# panic or indexing. Test code may, as clippy.toml allows.
+[lints.rust]
+# The Kani proofs sit behind cfg(kani); scripts/kani.sh runs them.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(kani)'] }
+missing_docs = "deny"
+unsafe_code = "forbid"
+unreachable_pub = "deny"
+unused_qualifications = "deny"
+missing_debug_implementations = "deny"
+unused_results = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+as_conversions = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+missing_docs_in_private_items = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+wildcard_enum_match_arm = "deny"
+shadow_unrelated = "deny"
+# It asks for `pub` where rustc's `unreachable_pub` (denied above) asks for `pub(crate)`.
+redundant_pub_crate = "allow"

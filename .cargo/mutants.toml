@@ -1,0 +1,3 @@
+# The Kani proofs sit behind cfg(kani), which `cargo test` never compiles, so a mutant in them
+# can never be caught. scripts/kani.sh runs the proofs.
+exclude_re = ["proofs::"]
