@@ -2,7 +2,7 @@
 name = "aggregate-cidr"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Combine IP address blocks (CIDR, ranges, wildcards, netmasks) into the smallest set of CIDR prefixes."
 repository = "https://github.com/MarjovanLier/aggregate-cidr-rs"
 readme = "README.md"
