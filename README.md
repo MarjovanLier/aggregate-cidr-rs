@@ -23,7 +23,7 @@ One block per line. A `#` or `;` starts a comment.
 ## Command
 
 ```bash
-cargo install --path .
+cargo install aggregate-cidr
 
 aggregate-cidr ip-list.txt > aggregated.txt
 aggregate-cidr < ip-list.txt > aggregated.txt
@@ -39,7 +39,7 @@ when the file cannot be opened, or input or output fails.
 
 ```toml
 [dependencies]
-aggregate-cidr = { git = "https://github.com/MarjovanLier/aggregate-cidr-rs" }
+aggregate-cidr = "0.1"
 ```
 
 ```rust
