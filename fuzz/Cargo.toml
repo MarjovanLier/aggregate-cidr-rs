@@ -1,0 +1,32 @@
+[package]
+name = "aggregate-cidr-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for the aggregate-cidr crate; not published."
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+aggregate-cidr = { path = ".." }
+
+# Its own workspace, so the nightly fuzz build never joins the crate's stable build.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "parse_line"
+path = "fuzz_targets/parse_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aggregate"
+path = "fuzz_targets/aggregate.rs"
+test = false
+doc = false
+bench = false
