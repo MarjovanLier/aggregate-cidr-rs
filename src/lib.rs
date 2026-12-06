@@ -108,7 +108,6 @@ impl FromStr for Cidr {
             Some(p) if p.bytes().all(|b| b.is_ascii_digit()) => p.parse().map_err(|_| invalid())?,
             Some(_) => return Err(invalid()),
         };
-        let (addr, prefix) = unmap(addr, prefix);
         block(addr, prefix).ok_or_else(invalid)
     }
 }
@@ -225,8 +224,7 @@ fn wildcard_v6(text: &[u8]) -> Option<Cidr> {
     if fixed == 8 {
         return None;
     }
-    let (addr, prefix) = unmap(IpAddr::V6(Ipv6Addr::from(groups)), 16 * fixed);
-    block(addr, prefix)
+    block(IpAddr::V6(Ipv6Addr::from(groups)), 16 * fixed)
 }
 
 /// An IPv4 octet as std reads it: 1 to 3 decimal digits, no leading zero, at most 255.
@@ -377,18 +375,6 @@ fn first_block(start: u128, end: u128, v6: bool) -> u32 {
     fits.min(start.trailing_zeros()).min(width(v6))
 }
 
-/// `::ffff:1.2.3.4` is the IPv4 host 1.2.3.4 written as IPv6, and the Go tool reads it so; a
-/// block reaching outside IPv4-mapped space (prefix under 96) stays IPv6.
-const fn unmap(addr: IpAddr, prefix: u8) -> (IpAddr, u8) {
-    if let IpAddr::V6(v6) = addr
-        && let Some(v4) = v6.to_ipv4_mapped()
-        && let Some(v4_prefix) = prefix.checked_sub(96)
-    {
-        return (IpAddr::V4(v4), v4_prefix);
-    }
-    (addr, prefix)
-}
-
 /// The block holding `addr` with `prefix` network bits, or `None` for a prefix longer than the
 /// address. The parser calls this, not `Cidr::new`, so it never builds that error's text: the
 /// Kani proofs would pay for formatting an IPv6 address on a path the input cannot take.
@@ -403,20 +389,26 @@ fn network(addr: IpAddr, host: u32) -> Cidr {
 }
 
 /// The block at `bits` with `host` host bits; `bits` must be aligned to it.
+///
+/// `::ffff:1.2.3.4` is the IPv4 host 1.2.3.4 written as IPv6, and the Go tool reads it so. A
+/// block wholly inside that space (at most 32 host bits) is built as IPv4, so every block's text
+/// reads back as the same block; one reaching outside it stays IPv6.
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
-    reason = "an IPv4 address fits in 32 bits and a prefix length is at most 128"
+    reason = "an IPv4 or IPv4-mapped address keeps its host in the low 32 bits, and a prefix \
+              length is at most 128"
 )]
 const fn cidr_at(bits: u128, host: u32, v6: bool) -> Cidr {
-    let addr = if v6 {
-        IpAddr::V6(Ipv6Addr::from_bits(bits))
-    } else {
+    let v4 = !v6 || (host <= 32 && bits >> 32 == 0xffff);
+    let addr = if v4 {
         IpAddr::V4(Ipv4Addr::from_bits(bits as u32))
+    } else {
+        IpAddr::V6(Ipv6Addr::from_bits(bits))
     };
     Cidr {
         addr,
-        prefix: (width(v6) - host) as u8,
+        prefix: (width(!v4) - host) as u8,
     }
 }
 
@@ -457,12 +449,19 @@ mod proofs {
     }
 
     /// The block `network` gives holds the address, starts on a block boundary, has the
-    /// prefix asked for and is 2^host addresses long.
+    /// prefix asked for and is 2^host addresses long. A block wholly inside IPv4-mapped space
+    /// (`::ffff:0:0/96`) comes back as IPv4, so it is checked against the low 32 bits.
     fn check_network(addr: IpAddr, host: u32) {
         let cidr = network(addr, host);
-        let bits = to_bits(addr);
-        assert_eq!(u32::from(cidr.prefix()), width(addr.is_ipv6()) - host);
-        assert_eq!(cidr.addr().is_ipv6(), addr.is_ipv6());
+        let mapped = addr.is_ipv6() && host <= 32 && to_bits(addr) >> 32 == 0xffff;
+        let v6 = addr.is_ipv6() && !mapped;
+        let bits = if mapped {
+            to_bits(addr) & 0xffff_ffff
+        } else {
+            to_bits(addr)
+        };
+        assert_eq!(u32::from(cidr.prefix()), width(v6) - host);
+        assert_eq!(cidr.addr().is_ipv6(), v6);
         assert_eq!(cidr.first() & low_mask(host), 0);
         assert_eq!(cidr.last() - cidr.first(), low_mask(host));
         assert!(cidr.first() <= bits && bits <= cidr.last());
@@ -481,7 +480,12 @@ mod proofs {
     fn network_holds_the_address_v6() {
         let host: u32 = kani::any_where(|h| *h <= 128);
         kani::cover!(host == 128, "the whole space");
-        check_network(IpAddr::V6(Ipv6Addr::from_bits(kani::any())), host);
+        let bits: u128 = kani::any();
+        kani::cover!(
+            host <= 32 && bits >> 32 == 0xffff,
+            "a block in IPv4-mapped space"
+        );
+        check_network(IpAddr::V6(Ipv6Addr::from_bits(bits)), host);
     }
 
     /// The first block of `start..=end` starts on `start`, on its own boundary, ends by

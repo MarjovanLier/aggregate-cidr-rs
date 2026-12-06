@@ -169,6 +169,17 @@ fn counts_blank_lines_and_reads_a_last_line_without_newline() {
 }
 
 #[test]
+fn output_reads_back_as_the_same_blocks() {
+    // Found by fuzzing: a range over IPv4-mapped space printed IPv6 blocks that, fed back in,
+    // read as other IPv4 blocks. They are IPv4 now, as in the Go tool.
+    let first = run(&[], "::ffff:1.2.3.4-::ffff:1.2.3.9\n");
+    let text = String::from_utf8(first.stdout).unwrap();
+    assert_eq!(text, "1.2.3.4/30\n1.2.3.8/31\n");
+    let second = run(&[], &text);
+    assert_eq!(String::from_utf8(second.stdout).unwrap(), text);
+}
+
+#[test]
 fn fails_on_a_missing_file() {
     let out = run(&["/nonexistent/aggregate-cidr-input.txt"], "");
     assert_eq!(out.status.code(), Some(1));
