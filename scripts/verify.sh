@@ -17,7 +17,12 @@ cargo test --quiet || exit 1
 # The unwind bound of a proof: the `#[kani::unwind(N)]` just above `fn NAME(`, or the second
 # argument of `line_proof!(NAME, N, ...)`; "none" for a proof without loops to bound.
 unwind_of() {
+    # Only lines inside a `mod proofs` count: some proofs share a name with the function
+    # they check (`wildcard_v4`).
     awk -v name="$1" '
+        FNR == 1 { in_proofs = 0 }
+        /mod proofs/ { in_proofs = 1 }
+        !in_proofs { next }
         /#\[kani::unwind\(/ { match($0, /[0-9]+/); bound = substr($0, RSTART, RLENGTH); seen = NR }
         $0 ~ "fn " name "\\(" { print (NR - seen <= 8 ? bound : "none"); found = 1; exit }
         /line_proof!\(/ { macro = ""; inside = 1 }
