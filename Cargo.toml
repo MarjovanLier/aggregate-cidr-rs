@@ -8,6 +8,8 @@ license = "MIT OR Apache-2.0"
 description = "Combine IP address blocks (CIDR, ranges, wildcards, netmasks) into the smallest set of CIDR prefixes."
 repository = "https://github.com/MarjovanLier/aggregate-cidr-rs"
 readme = "README.md"
+# The fuzz crate needs nightly and is not part of the published package.
+exclude = ["fuzz"]
 keywords = ["cidr", "ip", "network", "firewall", "aggregate"]
 categories = ["network-programming", "command-line-utilities"]
 

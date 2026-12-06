@@ -126,6 +126,22 @@ Run one proof at a time under the memory cap (8 GB by default; the heaviest peak
 scripts/kani.sh --harness proofs::first_block_is_the_biggest_that_fits_v6 --exact
 ```
 
+## Fuzzing
+
+`fuzz/` holds two cargo-fuzz targets, run by hand like the proofs (they need nightly):
+
+- `parse_line`: any line; nothing panics, every block has its host bits cleared, and every
+  block's text reads back as the same block. `fuzz/parse_line.dict` gives it the formats'
+  tokens; without them it never spelled `::ffff:` in 41 million runs, and with them it found
+  the IPv4-mapped round-trip bug, fixed in 0.1.1, within seconds.
+- `aggregate`: any set of blocks; the result covers exactly the same addresses, in order, with
+  no overlap, no block that could be doubled, and no change on a second run.
+
+```bash
+cargo +nightly fuzz run parse_line -- -dict=fuzz/parse_line.dict -max_len=128 -rss_limit_mb=1024 -max_total_time=300
+cargo +nightly fuzz run aggregate -- -max_len=512 -rss_limit_mb=1024 -max_total_time=180
+```
+
 ## Licence
 
 Licensed under either of
