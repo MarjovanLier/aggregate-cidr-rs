@@ -6,8 +6,8 @@
 /// One line and its result: the blocks' text, or a phrase the error message holds.
 pub(crate) type LineCase = (&'static str, Result<&'static [&'static str], &'static str>);
 
-/// The `line_proof!` harnesses' lines, in the order they appear in `src/lib.rs`, after
-/// `comment_line_gives_nothing`.
+/// The line of `comment_line_gives_nothing`, then the 36 `line_proof!` harnesses' lines in the
+/// order they appear in `src/lib.rs`.
 pub(crate) const LINES: &[LineCase] = &[
     ("# x", Ok(&[])),
     ("10.1.2.3/8", Ok(&["10.0.0.0/8"])),
