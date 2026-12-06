@@ -3,6 +3,7 @@
 mod common;
 
 use std::io::Write;
+use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 
@@ -34,6 +35,70 @@ fn run(args: &[&str], stdin: impl AsRef<[u8]>) -> Output {
         .write_all(stdin.as_ref())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+/// Peak resident memory, in bytes, of one run of the binary on `stdin`, as `/usr/bin/time`
+/// reports it: `<bytes>  maximum resident set size` on macOS, and
+/// `Maximum resident set size (kbytes): <n>` from GNU time on Linux. `None` when there is no
+/// `/usr/bin/time`, which slim Linux images lack.
+fn peak_memory(stdin: &[u8]) -> Option<u64> {
+    let spawned = {
+        let _guard = SPAWN.lock().unwrap();
+        Command::new("/usr/bin/time")
+            .arg(if cfg!(target_os = "macos") {
+                "-l"
+            } else {
+                "-v"
+            })
+            .arg(env!("CARGO_BIN_EXE_aggregate-cidr"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+    // Unwrapped after the guard is dropped: a panic while holding SPAWN poisons it, and every
+    // other test in this file then fails on its lock.
+    let mut child = match spawned {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        spawned => spawned.unwrap(),
+    };
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let report = String::from_utf8(out.stderr).unwrap();
+    report
+        .lines()
+        .map(str::trim)
+        .find_map(|line| {
+            line.strip_suffix("maximum resident set size")
+                .and_then(|bytes| bytes.trim().parse().ok())
+                .or_else(|| {
+                    line.strip_prefix("Maximum resident set size (kbytes):")
+                        .and_then(|kilobytes| kilobytes.trim().parse::<u64>().ok())
+                        .map(|kilobytes| kilobytes * 1024)
+                })
+        })
+        .map_or_else(|| panic!("no peak memory line in: {report}"), Some)
+}
+
+#[test]
+fn range_lines_cost_no_more_memory_than_plain_lines() {
+    // 32 KiB of input either way. Each 8-byte range line covers 119 blocks; keeping all of
+    // them for every copy made the range input cost about 1 KB per input byte, where plain
+    // addresses cost tens of bytes.
+    let ranges = "::1-f::\n".repeat(4096);
+    let plain = "::\n".repeat(ranges.len() / 3);
+    let (Some(ranges_peak), Some(plain_peak)) = (
+        peak_memory(ranges.as_bytes()),
+        peak_memory(plain.as_bytes()),
+    ) else {
+        eprintln!("skipped: no /usr/bin/time to read peak memory from");
+        return;
+    };
+    assert!(
+        ranges_peak <= 2 * plain_peak,
+        "range lines peaked at {ranges_peak} bytes, plain lines at {plain_peak}"
+    );
 }
 
 #[test]
@@ -168,10 +233,42 @@ fn reads_stdin_and_prints_one_block_per_line() {
     assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
 }
 
+/// Writes `contents` to a new input file at `path`. Nothing may exist there yet, so a link
+/// planted at the name is refused, not followed.
+fn write_input(path: &Path, contents: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(contents.as_bytes())
+}
+
+#[test]
+fn input_file_is_never_written_through_a_planted_link() {
+    // The input file of `reads_a_file_argument` has a name another user can guess; one who
+    // plants a link there first must not get a file of the tester's overwritten.
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("planted-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (victim, link) = (dir.join("victim.txt"), dir.join("input.txt"));
+    std::fs::write(&victim, "keep me\n").unwrap();
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+    let written = write_input(&link, "10.0.0.0/8\n");
+    let kept = std::fs::read_to_string(&victim).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        written.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(kept, "keep me\n");
+}
+
 #[test]
 fn reads_a_file_argument() {
-    let file = std::env::temp_dir().join(format!("aggregate-cidr-test-{}.txt", std::process::id()));
-    std::fs::write(&file, "192.168.0.*\n192.168.1.0/24\n").unwrap();
+    // Under the build's own target directory, not the shared system temp directory.
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("aggregate-cidr-test-{}.txt", std::process::id()));
+    write_input(&file, "192.168.0.*\n192.168.1.0/24\n").unwrap();
     let out = run(&[file.to_str().unwrap()], "");
     std::fs::remove_file(&file).unwrap();
     assert!(out.status.success());

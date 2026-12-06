@@ -15,16 +15,19 @@ use std::process::ExitCode;
 /// `out`. Fails only on an I/O error.
 pub(crate) fn run(input: impl Read, out: impl Write, errors: impl Write) -> Result<(), String> {
     let cidrs = read_blocks(input, errors, aggregate_cidr::parse_line)?;
-    write_blocks(&aggregate_cidr::aggregate(cidrs), out)
+    write_blocks(&cidrs, out)
 }
+
+/// Blocks to gather before the first merge, so a run of plain lines is not merged line by line.
+const MERGE_FLOOR: usize = 512;
 
 // The reading and writing below use one `read_to_end` and one `write_all`, not `BufRead::split`
 // and a `BufWriter`: under Kani those passed 8 GB even on 2 bytes. The cost is holding the raw
 // input in memory once, beside the blocks the run keeps anyway.
 
-/// The blocks `parse` finds on every good line of `input`; each bad line is reported on
-/// `errors` and skipped. `parse` is a parameter so a Kani proof can pass a parser with a short
-/// error text: the library's quoted error text alone passed 8 GB.
+/// The fewest blocks that cover what `parse` finds on every good line of `input`; each bad
+/// line is reported on `errors` and skipped. `parse` is a parameter so a Kani proof can pass a
+/// parser with a short error text: the library's quoted error text alone passed 8 GB.
 pub(crate) fn read_blocks<E: Display>(
     mut input: impl Read,
     mut errors: impl Write,
@@ -35,6 +38,7 @@ pub(crate) fn read_blocks<E: Display>(
         .read_to_end(&mut bytes)
         .map_err(|e| failure("error reading input", &e))?;
     let mut cidrs = Vec::new();
+    let mut merged = 0;
     // Split on bytes so one non-UTF-8 line is reported as invalid instead of stopping the read.
     // A final newline leaves an empty last piece, which parses as a blank line: no blocks.
     for (index, line) in bytes.split(|b| *b == b'\n').enumerate() {
@@ -43,8 +47,15 @@ pub(crate) fn read_blocks<E: Display>(
             Err(e) => writeln!(errors, "line {}: {e}", index + 1)
                 .map_err(|e| failure("error writing errors", &e))?,
         }
+        // A range line gives up to 254 blocks, so a feed that repeats short range lines kept
+        // every copy: about 1 KB per input byte. Merging once the list has doubled since the
+        // last merge keeps it within twice the merged size plus one line, at O(n log n) in all.
+        if cidrs.len() > 2 * merged.max(MERGE_FLOOR) {
+            cidrs = aggregate_cidr::aggregate(cidrs);
+            merged = cidrs.len();
+        }
     }
-    Ok(cidrs)
+    Ok(aggregate_cidr::aggregate(cidrs))
 }
 
 /// Writes one block per line to `out`.
@@ -154,6 +165,12 @@ mod proofs {
         Ok(())
     }
 
+    /// The blocks as given, unmerged. The library's own proofs cover `aggregate`; the real one
+    /// inside `read_blocks` put `read_keeps_a_good_line` past the 8 GB cap.
+    fn aggregate_as_is<I: IntoIterator<Item = Cidr>>(cidrs: I) -> Vec<Cidr> {
+        cidrs.into_iter().collect()
+    }
+
     /// A parser that refuses every line with a short text. The library's own proofs cover
     /// `parse_line` and its messages.
     fn refuse(_: &str) -> Result<Vec<Cidr>, &'static str> {
@@ -167,7 +184,7 @@ mod proofs {
         assert_eq!(run(&b""[..], Broken, Vec::new()), Err("read".to_owned()));
     }
 
-    /// `run` hands what it read, aggregated, to the writer.
+    /// `run` hands what it read to the writer.
     #[kani::proof]
     #[kani::unwind(3)]
     #[kani::stub(read_blocks, read_nothing)]
@@ -180,6 +197,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(8)]
     #[kani::stub(io_text, short_io_text)]
+    #[kani::stub(aggregate_cidr::aggregate, aggregate_as_is)]
     fn read_keeps_a_good_line() {
         let mut errors = Vec::new();
         let blocks = read_blocks(&b"::\n"[..], &mut errors, aggregate_cidr::parse_line);

@@ -60,7 +60,14 @@ fuzz_target!(|data: &[u8]| {
     match mode % 3 {
         0 => {}
         1 => {
-            std::fs::write(&path, input).unwrap();
+            // A new file only: a link planted at the guessable name is refused, not followed.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap()
+                .write_all(input)
+                .unwrap();
             let _ = command.arg(&path);
         }
         _ => {
