@@ -62,6 +62,17 @@ fn read_keeps_a_good_line() {
 }
 
 #[test]
+fn read_keeps_no_more_blocks_than_the_lines_cover() {
+    // `::1-f::` is 119 blocks: 115 that double from ::1 up to 2^115 - 1, then blocks of 2^114,
+    // 2^113 and 2^112 addresses, then the last address alone. A hundred copies cover the same
+    // 119. Keeping every copy's blocks let a feed of short range lines cost about 1 KB of
+    // memory per input byte.
+    let input = "::1-f::\n".repeat(100);
+    let blocks = read_blocks(input.as_bytes(), Vec::new(), aggregate_cidr::parse_line).unwrap();
+    assert_eq!(blocks.len(), 119);
+}
+
+#[test]
 fn read_numbers_every_line_the_empty_last_one_too() {
     let mut errors = Vec::new();
     let blocks = read_blocks(&b"x\n"[..], &mut errors, refuse).unwrap();
