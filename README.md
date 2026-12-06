@@ -106,9 +106,10 @@ counted as covered when any proof covered it, and every line
 `cargo llvm-cov` counts as code in `src/lib.rs` had to fall inside a Kani region, so code no
 proof reaches still counts against the total.
 
-`src/main.rs` holds 14 more, one fixed input per branch, for everything but six one-line
-functions at the edge to the operating system. Those six are out of Kani 0.68's reach on
-macOS, so the proofs stub them and the feature tests run them:
+`src/command.rs` (9) and `src/main.rs` (5) hold 14 more, one fixed input per branch, for the
+whole command but six one-line functions at the edge to the operating system. Those six are
+out of Kani 0.68's reach on macOS, so the proofs stub them, and the feature tests and the
+`command` fuzz target run them:
 
 - The arguments and `File::open`: Kani does not model the C functions they call
   (`_NSGetArgc`, `open`).
@@ -120,7 +121,35 @@ The command reads its input with one `read_to_end` and writes with one `write_al
 its I/O error messages by hand: std's line splitting, buffered writer and `format!` with a heap
 string each passed 8 GB under Kani on two bytes of input.
 
-Run one proof at a time under the memory cap (8 GB by default; the heaviest peaked at 3.6 GB):
+### Coverage list
+
+| Function | Kani proofs | Unit tests | Feature tests | Fuzz target |
+|---|---|---|---|---|
+| `parse_line` | 37 `line_proof!` lines, `comment_line_gives_nothing`, and the helpers below | `tests/library.rs` | `tests/cli.rs` | `parse_line` |
+| `Cidr::from_str` | the `line_proof!` lines it parses | `tests/library.rs` | `tests/cli.rs` | `cidr` |
+| `Cidr::new`, `addr`, `prefix` | `new_builds_or_refuses`, `network_holds_the_address_v4`, `_v6` | `tests/library.rs` | none: library only, no command path | `aggregate` |
+| `Display` for `Cidr` | `cidr_text_v4`, `cidr_text_v6` | `tests/library.rs` | `tests/cli.rs` | `cidr` |
+| `Display` for `Error` | `error_text_is_the_message` | `tests/library.rs` | `tests/cli.rs` | `parse_line` |
+| `aggregate` | `aggregate_merges_neighbours`, `_keeps_a_gap`, `_keeps_families_apart`, `_at_the_top_address` | `tests/library.rs` | `tests/cli.rs` | `aggregate` |
+| Helpers: `low_mask`, `first_block`, `mask_host_bits`, `decimal_octet`, `hex_group` | one proof each over all inputs (the readers: up to 4 or 5 bytes) | through `parse_line` | through the command | `parse_line` |
+| `run`, `read_blocks`, `write_blocks`, `failure`, `exit_code` | `command::proofs::*` | `tests/command.rs` | `tests/cli.rs` | `command` |
+| `main`, `open_input` | `proofs::main_exits_*`, `proofs::open_input_*` | none: they wire the OS | `tests/cli.rs` | `command` |
+| `argument`, `stdin_reader`, `stdout_writer`, `stderr_writer`, `open_file`, `io_text` | not provable: see the list above | `io_text` in `tests/command.rs` | `tests/cli.rs` | `command` |
+
+`tests/common/mod.rs` holds every fixed input of the `line_proof!` and `aggregate_*` proofs
+with its expected result; the unit and the feature tests both run the whole table, so each of
+those proved properties has a test at both levels.
+
+### Running everything
+
+One command runs the full test suite, then every proof one at a time under an 8 GB and 300 s
+cap, and prints each proof's unwind bound, time and peak memory:
+
+```bash
+scripts/verify.sh
+```
+
+One proof alone:
 
 ```bash
 scripts/kani.sh --harness proofs::first_block_is_the_biggest_that_fits_v6 --exact
@@ -128,7 +157,7 @@ scripts/kani.sh --harness proofs::first_block_is_the_biggest_that_fits_v6 --exac
 
 ## Fuzzing
 
-`fuzz/` holds two cargo-fuzz targets, run by hand like the proofs (they need nightly):
+`fuzz/` holds four cargo-fuzz targets, run by hand like the proofs (they need nightly):
 
 - `parse_line`: any line; nothing panics, every block has its host bits cleared, and every
   block's text reads back as the same block. `fuzz/parse_line.dict` gives it the formats'
@@ -136,11 +165,23 @@ scripts/kani.sh --harness proofs::first_block_is_the_biggest_that_fits_v6 --exac
   the IPv4-mapped round-trip bug, fixed in 0.1.1, within seconds.
 - `aggregate`: any set of blocks; the result covers exactly the same addresses, in order, with
   no overlap, no block that could be doubled, and no change on a second run.
+- `cidr`: any text through `Cidr::from_str`; nothing panics, host bits are cleared, and the
+  block's text reads back as the same block.
+- `command`: the built binary, with the input as stdin, as a file argument or as a missing
+  file; stdout must be the library's own aggregate and stderr must number each refused line.
+  It runs the six OS edge functions the proofs stub. Build it first with
+  `cargo build --release`.
 
 ```bash
 cargo +nightly fuzz run parse_line -- -dict=fuzz/parse_line.dict -max_len=128 -rss_limit_mb=1024 -max_total_time=300
 cargo +nightly fuzz run aggregate -- -max_len=512 -rss_limit_mb=1024 -max_total_time=180
+cargo +nightly fuzz run cidr -- -dict=fuzz/parse_line.dict -max_len=64 -rss_limit_mb=1024 -max_total_time=120
+cargo build --release && cargo +nightly fuzz run command -- -dict=fuzz/parse_line.dict -max_len=96 -rss_limit_mb=1024 -max_total_time=150
 ```
+
+The crash input the `parse_line` target found (`::-::ffff:AA:C`) is a fixed regression case in
+`tests/library.rs` (`every_block_reads_back_from_its_own_text`) and `tests/cli.rs`
+(`output_reads_back_as_the_same_blocks`).
 
 ## Licence
 
