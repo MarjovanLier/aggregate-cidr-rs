@@ -6,13 +6,14 @@
 # pages; on 4 Dec 2026 two uncapped Kani runs on this Mac reached footprints of 94 GB and
 # 35 GB, most of it compressed or swapped.
 #
-# Use: scripts/kani.sh --harness NAME   (one harness per run)
+# Use: scripts/kani.sh --harness proofs::NAME --exact   (one harness per run)
 #
-# Caps: KANI_MAX_MB (default 2048) is the summed footprint of every process in the run;
-# KANI_MAX_SECONDS (default 600) is the wall time.
+# Caps: KANI_MAX_MB (default 8192) is the summed footprint of every process in the run;
+# KANI_MAX_SECONDS (default 600) is the wall time. The heaviest proof peaked at 3.6 GB on
+# 5 Dec 2026.
 set -euo pipefail
 
-MAX_MB=${KANI_MAX_MB:-2048}
+MAX_MB=${KANI_MAX_MB:-8192}
 MAX_SECONDS=${KANI_MAX_SECONDS:-600}
 
 cd "$(dirname "$0")/.."
@@ -29,7 +30,8 @@ fi
 
 # Job control gives the run its own process group, and one signal ends the group.
 set -m
-env CARGO_BUILD_JOBS=2 cargo kani "$@" &
+# The error-path proofs replace `error` with a stub, which Kani 0.68 still calls unstable.
+env CARGO_BUILD_JOBS=2 cargo kani -Z stubbing "$@" &
 run=$!
 # KILL follows TERM because a stopped process does not act on TERM; the script must not
 # return while a solver still runs.

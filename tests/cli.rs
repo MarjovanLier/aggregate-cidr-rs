@@ -2,9 +2,16 @@
 
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Mutex;
+
+/// Held around every spawn in this file. A child forked by one test thread gets a copy of
+/// every descriptor another thread has open at that moment, until it execs; the broken-pipe
+/// test needs no copy of its closed read end to exist, or its write may succeed.
+static SPAWN: Mutex<()> = Mutex::new(());
 
 /// Start the binary with `args` and every stream piped.
 fn spawn(args: &[&str]) -> Child {
+    let _guard = SPAWN.lock().unwrap();
     Command::new(env!("CARGO_BIN_EXE_aggregate-cidr"))
         .args(args)
         .stdin(Stdio::piped())
@@ -52,18 +59,30 @@ fn fails_when_the_input_cannot_be_read() {
     // Opening a directory works on Unix; reading it fails.
     let out = run(&[std::env::temp_dir().to_str().unwrap()], "");
     assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .starts_with("error reading input: ")
+    // The whole message, the OS's reason included: checking only the start let a lost reason
+    // through (cargo mutants).
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "error reading input: Is a directory (os error 21)\n"
     );
 }
 
 #[test]
 fn fails_when_the_output_cannot_be_written() {
-    let mut child = spawn(&[]);
-    // Close the read end before the binary writes, so its first write fails.
-    drop(child.stdout.take());
+    // Stdout is a pipe whose read end is closed before the binary starts, so its first write
+    // fails with a broken pipe. (A read-only file does not work: std treats a "bad file
+    // descriptor" error on stdout as success.)
+    let mut child = {
+        let _guard = SPAWN.lock().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_aggregate-cidr"))
+            .stdin(Stdio::piped())
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
     child
         .stdin
         .take()
@@ -77,6 +96,27 @@ fn fails_when_the_output_cannot_be_written() {
             .unwrap()
             .starts_with("error writing output: ")
     );
+}
+
+#[test]
+fn fails_when_a_bad_line_cannot_be_reported() {
+    // Stderr is a pipe whose read end is closed first, so reporting the bad line fails, and
+    // so does reporting that failure: only the exit code is left to say so.
+    let mut child = {
+        let _guard = SPAWN.lock().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_aggregate-cidr"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(writer)
+            .spawn()
+            .unwrap()
+    };
+    child.stdin.take().unwrap().write_all(b"bogus\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "");
 }
 
 #[test]
@@ -116,13 +156,25 @@ fn reports_bad_lines_and_keeps_going() {
 }
 
 #[test]
+fn counts_blank_lines_and_reads_a_last_line_without_newline() {
+    // The read proofs showed each piece between newlines is parsed, the empty one after a
+    // final newline too; blank lines must still count, and a last line needs no newline.
+    let out = run(&[], "\n\nbogus\n10.0.0.0/8");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "10.0.0.0/8\n");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "line 3: invalid CIDR \"bogus\"\n"
+    );
+}
+
+#[test]
 fn fails_on_a_missing_file() {
     let out = run(&["/nonexistent/aggregate-cidr-input.txt"], "");
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "");
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .starts_with("error opening file: ")
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "error opening file: No such file or directory (os error 2)\n"
     );
 }
