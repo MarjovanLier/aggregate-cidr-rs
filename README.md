@@ -87,13 +87,42 @@ the block is a note. An IPv4-mapped IPv6 address in CIDR or plain form (`::ffff:
 
 ## Proofs
 
-`src/lib.rs` holds Kani proofs of the integer core: the block mask, the block that holds an
-address, the biggest block that starts a range, and the netmask check, for every IPv4 and IPv6
-input. They are a search for inputs that the unit and feature tests miss, run by hand, not in
-CI. Run one at a time under the memory cap:
+`src/lib.rs` holds 54 Kani proofs, a search for inputs that the unit and feature tests miss,
+run by hand, not in CI. Together they reach every code region of `src/lib.rs`:
+
+- For every IPv4 and IPv6 input: the block mask, the block that holds an address, the biggest
+  block that starts a range and the netmask check.
+- For every input of up to 4 or 5 bytes: whatever the IPv4 octet and IPv6 group readers
+  accept is a valid octet or group with the value it spells. That they accept every valid one
+  rests on the unit tests and on a comparison with 0.1.0, which used std's parser.
+- For one fixed input per branch: every branch of the line parser, `aggregate` and the text
+  output. On error paths the message builder is replaced with a stub, because std's
+  formatting costs gigabytes under Kani; one proof runs the real message builder.
+
+How "every region" was measured (5 Dec 2026): each proof ran with `--coverage
+-Z source-coverage`; a region (one source span, merged across the copies generic code gets)
+counted as covered when any proof covered it, and every line
+`cargo llvm-cov` counts as code in `src/lib.rs` had to fall inside a Kani region, so code no
+proof reaches still counts against the total.
+
+`src/main.rs` holds 14 more, one fixed input per branch, for everything but six one-line
+functions at the edge to the operating system. Those six are out of Kani 0.68's reach on
+macOS, so the proofs stub them and the feature tests run them:
+
+- The arguments and `File::open`: Kani does not model the C functions they call
+  (`_NSGetArgc`, `open`).
+- Stdin and stdout crash the Kani compiler; stderr calls `pthread_mutexattr_init`, also not
+  modelled.
+- The text of an `io::Error`: formatting even a bare error kind passed the 8 GB cap.
+
+The command reads its input with one `read_to_end` and writes with one `write_all`, and joins
+its I/O error messages by hand: std's line splitting, buffered writer and `format!` with a heap
+string each passed 8 GB under Kani on two bytes of input.
+
+Run one proof at a time under the memory cap (8 GB by default; the heaviest peaked at 3.6 GB):
 
 ```bash
-scripts/kani.sh --harness first_block_is_the_biggest_that_fits_v6
+scripts/kani.sh --harness proofs::first_block_is_the_biggest_that_fits_v6 --exact
 ```
 
 ## Licence
