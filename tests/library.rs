@@ -296,3 +296,33 @@ fn cidr_is_usable_on_its_own() {
         Err("invalid CIDR \"10.0.0.0/33\"".to_owned())
     );
 }
+
+/// Found by the `parse_line` fuzz target: a range or netmask over IPv4-mapped space gave an
+/// IPv6 block whose own text reads back as IPv4 (`::ffff:0.0.0.0/105` as `0.0.0.0/9`).
+#[test]
+fn every_block_reads_back_from_its_own_text() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "::ffff:1.2.3.4-::ffff:1.2.3.9",
+            &["1.2.3.4/30", "1.2.3.8/31"],
+        ),
+        (
+            "::ffff:1.2.3.0 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00",
+            &["1.2.3.0/24"],
+        ),
+        ("::-::ffff:AA:C", &[]),
+    ];
+    for (line, want) in cases {
+        let blocks = parse_line(line).unwrap();
+        for cidr in &blocks {
+            let again: Cidr = cidr.to_string().parse().unwrap();
+            assert_eq!(again, *cidr, "{line:?}: {cidr} reads back as {again}");
+        }
+        if !want.is_empty() {
+            let text: Vec<String> = blocks.iter().map(ToString::to_string).collect();
+            assert_eq!(text, *want, "{line:?}");
+        }
+    }
+    let mapped = Cidr::new("::ffff:1.2.3.4".parse().unwrap(), 128).unwrap();
+    assert_eq!(mapped.to_string(), "1.2.3.4/32");
+}

@@ -79,11 +79,12 @@ which differ on purpose:
 | `10.0.0.0-5abc` | reads `5`, gives a range | error |
 | `2001:db8::1:*` | `2001:db8::/32` (drops `1:`) | error |
 | `10.0.0.0 ffff::` (mixed families) | `10.0.0.0/16` | error |
-| `::ffff:1.2.3.4-::ffff:1.2.3.9` | IPv4 blocks | IPv6 blocks |
 
 A second word counts as a netmask only when it holds a `.` or `:`; any other word after
-the block is a note. An IPv4-mapped IPv6 address in CIDR or plain form (`::ffff:1.2.3.4`,
-`::ffff:1.2.3.0/120`) becomes IPv4, as in Go; in a range or a netmask line it stays IPv6.
+the block is a note. A block wholly inside IPv4-mapped space (`::ffff:1.2.3.4`,
+`::ffff:1.2.3.0/120`, or a range or netmask there) becomes IPv4, as in Go, so every line of
+output reads back as the same block. In 0.1.0 a range or netmask there stayed IPv6, and its
+text read back as a different IPv4 block.
 
 ## Proofs
 
