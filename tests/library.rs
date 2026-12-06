@@ -1,6 +1,8 @@
 //! Library tests through the public API only. The cases come from the Go tool's test tables
 //! (`aggregate-cidr/main_test.go`), plus the numeric edges of both address families.
 
+mod common;
+
 use aggregate_cidr::{Cidr, aggregate, parse_line};
 
 /// Parse one line and render each block, or the error text.
@@ -14,6 +16,24 @@ fn parsed(line: &str) -> Result<Vec<String>, String> {
 fn aggregated(input: &str) -> Vec<String> {
     let cidrs = input.lines().filter_map(|l| parse_line(l).ok()).flatten();
     aggregate(cidrs).iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn every_proved_line_gives_its_result() {
+    for (line, want) in common::LINES {
+        match (parsed(line), want) {
+            (Ok(got), Ok(want)) => assert_eq!(got, *want, "{line:?}"),
+            (Err(got), Err(phrase)) => assert!(got.contains(phrase), "{line:?}: {got}"),
+            (got, want) => panic!("{line:?}: got {got:?}, want {want:?}"),
+        }
+    }
+}
+
+#[test]
+fn every_proved_aggregate_gives_its_result() {
+    for (input, want) in common::AGGREGATES {
+        assert_eq!(aggregated(input), *want, "{input:?}");
+    }
 }
 
 #[test]
