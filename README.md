@@ -125,7 +125,7 @@ string each passed 8 GB under Kani on two bytes of input.
 
 | Function | Kani proofs | Unit tests | Feature tests | Fuzz target |
 |---|---|---|---|---|
-| `parse_line` | 37 `line_proof!` lines, `comment_line_gives_nothing`, and the helpers below | `tests/library.rs` | `tests/cli.rs` | `parse_line` |
+| `parse_line` | 36 `line_proof!` lines, `comment_line_gives_nothing`, and the helpers below | `tests/library.rs` | `tests/cli.rs` | `parse_line` |
 | `Cidr::from_str` | the `line_proof!` lines it parses | `tests/library.rs` | `tests/cli.rs` | `cidr` |
 | `Cidr::new`, `addr`, `prefix` | `new_builds_or_refuses`, `network_holds_the_address_v4`, `_v6` | `tests/library.rs` | none: library only, no command path | `aggregate` |
 | `Display` for `Cidr` | `cidr_text_v4`, `cidr_text_v6` | `tests/library.rs` | `tests/cli.rs` | `cidr` |
