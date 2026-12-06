@@ -30,3 +30,17 @@ path = "fuzz_targets/aggregate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cidr"
+path = "fuzz_targets/cidr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "command"
+path = "fuzz_targets/command.rs"
+test = false
+doc = false
+bench = false
