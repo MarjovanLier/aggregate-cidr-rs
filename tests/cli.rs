@@ -1,5 +1,7 @@
 //! Command line tests: stdin, a file argument, bad lines, and read, write and open failures.
 
+mod common;
+
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
@@ -32,6 +34,42 @@ fn run(args: &[&str], stdin: impl AsRef<[u8]>) -> Output {
         .write_all(stdin.as_ref())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn every_proved_line_gives_its_result() {
+    for (line, want) in common::LINES {
+        let out = run(&[], format!("{line}\n"));
+        let (stdout, stderr) = (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        );
+        assert!(out.status.success(), "{line:?}");
+        match want {
+            Ok(blocks) => {
+                let expected: String = blocks.iter().flat_map(|b| [*b, "\n"]).collect();
+                assert_eq!((stdout, stderr), (expected, String::new()), "{line:?}");
+            }
+            Err(phrase) => {
+                assert_eq!(stdout, "", "{line:?}");
+                assert!(stderr.starts_with("line 1: "), "{line:?}: {stderr}");
+                assert!(stderr.contains(phrase), "{line:?}: {stderr}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_proved_aggregate_gives_its_result() {
+    for (input, want) in common::AGGREGATES {
+        let out = run(&[], format!("{input}\n"));
+        let expected: String = want.iter().flat_map(|b| [*b, "\n"]).collect();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            expected,
+            "{input:?}"
+        );
+    }
 }
 
 #[test]
